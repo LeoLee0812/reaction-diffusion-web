@@ -1,0 +1,964 @@
+---
+// 反应扩散在线实验室 —— 首页（全自定义，覆盖 Starlight 默认首页）
+// 原项目：keijiro/RDSystem（Unity，Unlicense）
+// 本站用 WebGL2 双缓冲纹理在浏览器里实时跑 Gray-Scott 模型
+const presets = [
+  { id: 'coral',    name: '珊瑚生长', f: 0.0545, k: 0.0620, desc: '边缘不断分叉外扩，像珊瑚礁' },
+  { id: 'maze',     name: '迷宫',     f: 0.0290, k: 0.0570, desc: '等宽通道填满全屏，像脑回沟' },
+  { id: 'mitosis',  name: '细胞分裂', f: 0.0367, k: 0.0649, desc: '斑点长大到临界就一分为二' },
+  { id: 'worms',    name: '蠕虫',     f: 0.0780, k: 0.0610, desc: '一条条蠕动的虫状条纹' },
+  { id: 'holes',    name: '孔洞',     f: 0.0390, k: 0.0580, desc: '实心底面上被啃出的洞' },
+  { id: 'finger',   name: '指纹',     f: 0.0380, k: 0.0610, desc: '平行细密沟纹，跟手指纹一个样' },
+  { id: 'marble',   name: '大理石流纹', f: 0.0260, k: 0.0510, desc: '大块纹路持续翻涌，永不静止' },
+  { id: 'soliton',  name: '孤子',     f: 0.0220, k: 0.0550, desc: '稀疏亮斑各自游走、分裂、碰撞' },
+  { id: 'uskate',   name: 'U-Skate',  f: 0.0620, k: 0.0609, desc: '滑行的自维持粒子' },
+];
+---
+
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>反应扩散实验室 · 两个滑块长出自然界的花纹</title>
+<meta name="description" content="在浏览器里实时跑 Gray-Scott 反应扩散模型：拖两个滑块，看同一个公式长出珊瑚纹、迷宫纹、斑马纹和细胞分裂纹。可涂抹注入、可存成壁纸。" />
+<link rel="canonical" href="https://rd.leolee0812.site/" />
+<meta property="og:title" content="反应扩散实验室 · 两个滑块长出自然界的花纹" />
+<meta property="og:description" content="同一个公式，参数挪 0.001，花纹种类就完全变了。" />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://rd.leolee0812.site/" />
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "48701f7045fb436d9e1a677adce6b2e6"}'></script>
+</head>
+<body>
+
+<div class="wrap">
+
+  <!-- ============ 第一屏：正在自己长花纹的画布 ============ -->
+  <header class="hero">
+    <div class="brand">
+      <span class="dot"></span>
+      <span>反应扩散实验室</span>
+      <span class="brand-sub">Gray-Scott · WebGL 实时</span>
+    </div>
+    <h1>两个数字，<em>长出</em>自然界的花纹</h1>
+    <p class="lede">
+      下面这块画布正在跑一条 1952 年提出的方程。没有贴图，没有素材，
+      每一帧的每个像素都是算出来的。<b>拖动 feed / kill 两个滑块</b>，
+      花纹的种类会整个变掉——珊瑚、迷宫、斑马、细胞分裂。
+    </p>
+  </header>
+
+  <section class="stage" id="stage">
+    <canvas id="sim" aria-label="反应扩散实时演化画布"></canvas>
+    <div class="stage-hint" id="hint">在画布上按住拖动 · 花纹会从你手指下长出来</div>
+    <div class="stage-hud">
+      <span id="hudPreset">珊瑚生长</span>
+      <span class="hud-sep"></span>
+      <span id="hudParam">F 0.0545 · k 0.0620</span>
+      <span class="hud-sep"></span>
+      <span id="hudFps">–– fps</span>
+    </div>
+    <div class="stage-tools">
+      <button id="btnPause" class="tool" title="暂停/继续">暂停</button>
+      <button id="btnReset" class="tool" title="重新播种">重播</button>
+      <button id="btnClear" class="tool" title="清空成空白">清空</button>
+      <button id="btnSave" class="tool tool-hi" title="保存当前画面">保存为图片</button>
+    </div>
+  </section>
+
+  <!-- ============ 控制台 ============ -->
+  <section class="console">
+    <div class="panel panel-sliders">
+      <h2>两个核心参数</h2>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="feed">feed <span class="sym">F</span></label>
+          <output id="feedOut">0.0545</output>
+        </div>
+        <input id="feed" type="range" min="0.005" max="0.100" step="0.0001" value="0.0545" />
+        <p class="slider-note">往系统里<b>补多少原料</b>。调大 → 花纹更肥、长得更满。</p>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head">
+          <label for="kill">kill <span class="sym">k</span></label>
+          <output id="killOut">0.0620</output>
+        </div>
+        <input id="kill" type="range" min="0.030" max="0.075" step="0.0001" value="0.0620" />
+        <p class="slider-note">把生成物<b>清走的速度</b>。调大 → 花纹变细、断开、最后整片消失。</p>
+      </div>
+
+      <div class="mini-rows">
+        <div class="mini">
+          <label for="speed">演化速度</label>
+          <input id="speed" type="range" min="1" max="40" step="1" value="16" />
+          <output id="speedOut">16×</output>
+        </div>
+        <div class="mini">
+          <label for="brush">笔刷大小</label>
+          <input id="brush" type="range" min="0.01" max="0.12" step="0.005" value="0.04" />
+          <output id="brushOut">0.040</output>
+        </div>
+      </div>
+
+      <div class="palette-row">
+        <span class="palette-label">配色</span>
+        <div class="palette-btns" id="palettes"></div>
+      </div>
+    </div>
+
+    <div class="panel panel-map">
+      <h2>参数地图</h2>
+      <p class="map-lede">
+        横轴 kill，纵轴 feed。那条蓝线是 <code>k = √F/2 − F</code>，
+        <b>九种花纹全部挤在这条线上下不到 0.01 的一条缝里</b>。
+        往下偏一点就糊成均匀一片，往上偏一点就几秒内归于空白。点地图任意位置直接跳过去。
+      </p>
+      <canvas id="map" aria-label="feed-kill 参数地图，可点击选择参数"></canvas>
+      <div class="map-legend">
+        <span><i class="lg lg-live"></i>实测能长出花纹的活带</span>
+        <span><i class="lg lg-dead"></i>糊成一片 / 归于空白</span>
+        <span><i class="lg lg-cur"></i>当前参数</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 预设 ============ -->
+  <section class="presets">
+    <h2>九种花纹，同一个公式</h2>
+    <p class="presets-lede">
+      下面每一组数字都是在这个站上逐个跑出来、截图确认过的——
+      网上流传的参数表里有几组在本站这套系数下直接归于空白，已经换掉。
+      点一下会重新播种，给它 3–10 秒长开。
+    </p>
+    <div class="preset-grid" id="presetGrid">
+      {presets.map((p) => (
+        <button class="preset" data-f={p.f} data-k={p.k} data-name={p.name} data-id={p.id}>
+          <span class="p-name">{p.name}</span>
+          <span class="p-num">F {p.f.toFixed(4)} · k {p.k.toFixed(4)}</span>
+          <span class="p-desc">{p.desc}</span>
+        </button>
+      ))}
+    </div>
+  </section>
+
+  <!-- ============ 原理 ============ -->
+  <section class="theory">
+    <h2>它凭什么能长出花纹</h2>
+    <div class="theory-grid">
+      <div class="tcard">
+        <span class="tnum">01</span>
+        <h3>两种东西在抢地盘</h3>
+        <p>
+          一种叫 A，一种叫 B。B 会吃掉 A 把自己变多（<code>A + 2B → 3B</code>），
+          同时系统不停补充 A、不停清走 B。就这么两句话。
+        </p>
+      </div>
+      <div class="tcard">
+        <span class="tnum">02</span>
+        <h3>扩散速度不一样</h3>
+        <p>
+          A 扩散得快，B 扩散得慢（本站取 2:1）。
+          <b>「局部自我放大 + 远处被抑制」</b>——图灵 1952 年指出，这两条凑齐，
+          均匀的一锅汤就会自己失稳，长出稳定的空间花纹。
+        </p>
+      </div>
+      <div class="tcard">
+        <span class="tnum">03</span>
+        <h3>只剩两个旋钮</h3>
+        <p>
+          补料速度 feed 和清除速度 kill。整个花纹世界的种类全压在这两个数上，
+          而且真正有戏的取值挤在一条<b>宽度不到 0.01</b> 的缝里——
+          这就是参数地图上那条蓝线两侧的窄带。
+        </p>
+      </div>
+      <div class="tcard">
+        <span class="tnum">04</span>
+        <h3>为什么像真的</h3>
+        <p>
+          豹斑、斑马纹、河豚体表、珊瑚骨骼、贝壳花纹——
+          生物学家在这些图案里反复验出同一套「激活—抑制」机制。
+          所以它不是像自然，是走了跟自然同一条路。
+        </p>
+      </div>
+    </div>
+    <div class="formula">
+      <div class="f-line"><span class="f-lhs">∂A/∂t</span> = <span class="f-d">D<sub>A</sub>∇²A</span> − <span class="f-r">AB²</span> + <span class="f-f">F</span>(1−A)</div>
+      <div class="f-line"><span class="f-lhs">∂B/∂t</span> = <span class="f-d">D<sub>B</sub>∇²B</span> + <span class="f-r">AB²</span> − (<span class="f-f">F</span>+<span class="f-k">k</span>)B</div>
+      <p class="f-note">本站取 D<sub>A</sub>=1.0，D<sub>B</sub>=0.5，Δt=1.0，9 点拉普拉斯算子，画布四边环绕相接（所以存下来的图能无缝平铺当壁纸）。</p>
+    </div>
+  </section>
+
+  <!-- ============ 出处与署名 ============ -->
+  <section class="credit" id="credit">
+    <h2>这站是从哪来的</h2>
+    <div class="credit-grid">
+      <div class="ccard">
+        <span class="ctag">原项目</span>
+        <h3>keijiro / RDSystem</h3>
+        <p>
+          日本图形程序员 <b>Keijiro Takahashi（keijiro）</b>用 Unity 的 CustomRenderTexture
+          写的反应扩散系统。GitHub 上 324 star、28 fork，2017 年建仓，2025 年 8 月仍在更新。
+          它以 <b>Unlicense</b>（公共领域）释出——法律上不要求署名，
+          但这站的每一行都是站在它的思路上做的，所以署名照给。
+        </p>
+        <p class="ccard-note">
+          原项目要装 Unity 编辑器才能看到花纹演化；本站把同一个模型搬进浏览器，
+          用 WebGL2 双缓冲浮点纹理重写，点开就在动。
+        </p>
+        <a class="clink" href="https://github.com/keijiro/RDSystem" target="_blank" rel="noopener">
+          github.com/keijiro/RDSystem ↗
+        </a>
+      </div>
+      <div class="ccard">
+        <span class="ctag">学术出处</span>
+        <h3>Gray-Scott 模型</h3>
+        <ul class="clist">
+          <li><b>A. M. Turing (1952)</b>，<i>The Chemical Basis of Morphogenesis</i>，Phil. Trans. R. Soc. B 237(641)：图灵斑图的源头论文。</li>
+          <li><b>P. Gray &amp; S. K. Scott (1983–1984)</b>，连续搅拌反应器中自催化反应的振荡与多稳态，Chem. Eng. Sci.：本模型的化学原型。</li>
+          <li><b>J. E. Pearson (1993)</b>，<i>Complex Patterns in a Simple System</i>，Science 261(5118): 189–192：第一次把 F–k 参数平面上的花纹分类画出来，本站参数地图的依据。</li>
+        </ul>
+        <p class="ccard-note">模型本身是公开的成熟算法，无版权归属；本站代码 MIT。</p>
+      </div>
+    </div>
+    <div class="credit-foot">
+      <a class="cfoot-link" href="/guide/">读完整原理与参数手册 →</a>
+      <a class="cfoot-link" href="https://github.com/LeoLee0812/reaction-diffusion-web" target="_blank" rel="noopener">本站源码 ↗</a>
+    </div>
+  </section>
+
+  <footer class="site-foot">
+    <p>AI 知识开放计划 · 第 18 期　|　把必须 clone 才能跑的东西，变成点开就能玩的链接</p>
+    <p class="foot-dim">原项目 keijiro/RDSystem（Unlicense）　·　模型出处 Turing 1952 / Gray-Scott 1983 / Pearson 1993</p>
+  </footer>
+</div>
+
+<style is:global>
+:root{
+  --bg:#06070b;
+  --bg2:#0b0d14;
+  --line:#1b2030;
+  --line2:#252c40;
+  --fg:#e8ecf5;
+  --dim:#8a93a8;
+  --dim2:#5f6779;
+  --hi:#4dd6ff;
+  --hot:#ff7a45;
+  --ok:#7ef0c0;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{
+  background:var(--bg);
+  color:var(--fg);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  line-height:1.7;
+  overflow-x:hidden;
+}
+body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(900px 500px at 15% -10%, rgba(77,214,255,.10), transparent 70%),
+    radial-gradient(700px 450px at 90% 5%, rgba(255,122,69,.08), transparent 70%);
+}
+.wrap{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:0 20px 80px;}
+h1,h2,h3{margin:0;font-weight:800;letter-spacing:-.01em;}
+a{color:var(--hi);}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;background:#121724;padding:.1em .4em;border-radius:4px;color:#cfe6ff;}
+
+/* ---------- hero ---------- */
+.hero{padding:44px 0 22px;}
+.brand{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--dim);letter-spacing:.02em;}
+.brand .dot{width:9px;height:9px;border-radius:50%;background:var(--hi);box-shadow:0 0 12px var(--hi);animation:pulse 2.4s ease-in-out infinite;}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.8)}}
+.brand-sub{color:var(--dim2);border-left:1px solid var(--line2);padding-left:9px;}
+.hero h1{margin:16px 0 0;font-size:clamp(30px,6.4vw,60px);line-height:1.12;text-wrap:balance;}
+.hero h1 em{font-style:normal;color:var(--hi);}
+.lede{margin:14px 0 0;max-width:60ch;color:#b6bfd2;font-size:clamp(14px,2.6vw,17px);}
+.lede b{color:var(--fg);}
+
+/* ---------- stage ---------- */
+.stage{position:relative;margin-top:22px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#000;box-shadow:0 30px 80px -40px rgba(0,0,0,.9);}
+#sim{display:block;width:100%;height:min(62vh,560px);touch-action:none;cursor:crosshair;}
+.stage-hint{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  padding:9px 16px;border-radius:999px;background:rgba(6,7,11,.72);
+  border:1px solid var(--line2);font-size:13px;color:#cfd6e6;
+  backdrop-filter:blur(6px);pointer-events:none;transition:opacity .5s;
+}
+.stage-hint[hidden]{display:none;}
+.stage-hud{
+  position:absolute;left:12px;top:12px;display:flex;align-items:center;gap:10px;
+  padding:6px 12px;border-radius:10px;background:rgba(6,7,11,.6);border:1px solid var(--line);
+  font-size:12px;color:#c3ccdd;font-variant-numeric:tabular-nums;backdrop-filter:blur(6px);
+}
+.hud-sep{width:1px;height:11px;background:var(--line2);}
+#hudPreset{color:var(--hi);font-weight:700;}
+.stage-tools{position:absolute;right:12px;bottom:12px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;}
+.tool{
+  font:inherit;font-size:12.5px;padding:7px 13px;border-radius:9px;cursor:pointer;
+  background:rgba(10,13,20,.72);color:#d6dced;border:1px solid var(--line2);
+  backdrop-filter:blur(6px);transition:.15s;
+}
+.tool:hover{background:rgba(30,38,56,.92);color:#fff;border-color:#3b4763;}
+.tool-hi{background:var(--hi);color:#04202b;border-color:var(--hi);font-weight:700;}
+.tool-hi:hover{background:#7ee2ff;color:#04202b;}
+
+/* ---------- console ---------- */
+.console{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;}
+.panel{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,rgba(17,21,32,.9),rgba(9,11,17,.9));padding:20px;}
+.panel h2{font-size:15px;letter-spacing:.06em;color:var(--dim);text-transform:none;}
+.slider-row{margin-top:18px;}
+.slider-head{display:flex;justify-content:space-between;align-items:baseline;}
+.slider-head label{font-size:15px;font-weight:700;}
+.sym{color:var(--dim2);font-weight:500;font-size:13px;margin-left:4px;}
+.slider-head output{font-variant-numeric:tabular-nums;font-size:17px;font-weight:800;color:var(--hi);}
+.slider-note{margin:7px 0 0;font-size:12.5px;color:var(--dim);line-height:1.6;}
+.slider-note b{color:#c9d2e4;}
+input[type=range]{
+  -webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent;margin:8px 0 0;cursor:pointer;
+}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:99px;background:linear-gradient(90deg,#1d2434,#333d55);}
+input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;width:19px;height:19px;border-radius:50%;background:var(--hi);
+  border:3px solid #06070b;margin-top:-7px;box-shadow:0 0 14px rgba(77,214,255,.5);
+}
+input[type=range]::-moz-range-track{height:5px;border-radius:99px;background:#28304a;}
+input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;background:var(--hi);border:3px solid #06070b;}
+.mini-rows{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:22px;padding-top:18px;border-top:1px solid var(--line);}
+.mini label{display:block;font-size:12.5px;color:var(--dim);}
+.mini output{font-size:12.5px;color:#c9d2e4;font-variant-numeric:tabular-nums;}
+.palette-row{display:flex;align-items:center;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line);}
+.palette-label{font-size:12.5px;color:var(--dim);}
+.palette-btns{display:flex;gap:8px;flex-wrap:wrap;}
+.pbtn{width:34px;height:22px;border-radius:6px;border:1px solid var(--line2);cursor:pointer;padding:0;}
+.pbtn[aria-pressed=true]{outline:2px solid var(--hi);outline-offset:2px;}
+
+/* ---------- map ---------- */
+.map-lede{margin:10px 0 12px;font-size:12.5px;color:var(--dim);line-height:1.65;}
+.map-lede b{color:#c9d2e4;}
+#map{display:block;width:100%;height:250px;border-radius:10px;background:#0a0c13;border:1px solid var(--line);cursor:crosshair;touch-action:none;}
+.map-legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11.5px;color:var(--dim);}
+.map-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;}
+.lg-live{background:rgba(77,214,255,.35);border:1px solid rgba(77,214,255,.8);}
+.lg-dead{background:#141824;border:1px solid #262d40;}
+.lg-cur{background:var(--hot);border-radius:50%;}
+
+/* ---------- presets ---------- */
+.presets{margin-top:56px;}
+.presets h2{font-size:clamp(20px,4vw,28px);}
+.presets-lede{margin:8px 0 18px;color:var(--dim);font-size:13.5px;max-width:62ch;}
+.preset-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;}
+.preset{
+  text-align:left;font:inherit;cursor:pointer;padding:15px 16px;border-radius:13px;
+  background:linear-gradient(180deg,rgba(17,21,32,.9),rgba(9,11,17,.9));
+  border:1px solid var(--line);color:var(--fg);transition:.16s;display:block;
+}
+.preset:hover{border-color:#3b4763;transform:translateY(-2px);}
+.preset[aria-pressed=true]{border-color:var(--hi);box-shadow:0 0 0 1px rgba(77,214,255,.35) inset;}
+.p-name{display:block;font-weight:800;font-size:16px;}
+.p-num{display:block;margin-top:3px;font-size:11.5px;color:var(--hi);font-variant-numeric:tabular-nums;letter-spacing:.02em;}
+.p-desc{display:block;margin-top:6px;font-size:12.5px;color:var(--dim);line-height:1.55;}
+
+/* ---------- theory ---------- */
+.theory{margin-top:64px;}
+.theory h2{font-size:clamp(20px,4vw,28px);}
+.theory-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:18px;}
+.tcard{border:1px solid var(--line);border-radius:14px;padding:20px;background:rgba(13,16,25,.6);}
+.tnum{font-size:11px;color:var(--hi);letter-spacing:.16em;font-weight:700;}
+.tcard h3{margin:6px 0 8px;font-size:17px;}
+.tcard p{margin:0;font-size:13.5px;color:#a9b3c7;line-height:1.75;}
+.tcard b{color:var(--fg);}
+.formula{margin-top:20px;border:1px solid var(--line);border-radius:14px;padding:22px 20px;background:#080a10;overflow-x:auto;}
+.f-line{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:clamp(13px,2.9vw,17px);white-space:nowrap;color:#dbe3f2;margin:6px 0;}
+.f-lhs{color:#fff;font-weight:700;}
+.f-d{color:var(--hi);}
+.f-r{color:var(--ok);}
+.f-f{color:var(--hot);}
+.f-k{color:#ffd166;}
+.f-note{margin:14px 0 0;font-size:12px;color:var(--dim2);white-space:normal;}
+
+/* ---------- credit ---------- */
+.credit{margin-top:64px;}
+.credit h2{font-size:clamp(20px,4vw,28px);}
+.credit-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px;}
+.ccard{border:1px solid var(--line);border-radius:14px;padding:20px;background:rgba(13,16,25,.6);}
+.ctag{font-size:11px;letter-spacing:.16em;color:var(--hot);font-weight:700;}
+.ccard h3{margin:6px 0 10px;font-size:19px;}
+.ccard p{margin:0 0 10px;font-size:13.5px;color:#a9b3c7;line-height:1.75;}
+.ccard b{color:var(--fg);}
+.ccard-note{font-size:12.5px!important;color:var(--dim2)!important;}
+.clist{margin:0 0 10px;padding-left:18px;font-size:13px;color:#a9b3c7;line-height:1.7;}
+.clist li{margin-bottom:7px;}
+.clist b{color:var(--fg);}
+.clink{display:inline-block;font-size:13px;font-weight:700;text-decoration:none;border-bottom:1px solid rgba(77,214,255,.4);}
+.credit-foot{display:flex;gap:20px;flex-wrap:wrap;margin-top:18px;}
+.cfoot-link{font-size:14px;font-weight:700;text-decoration:none;}
+.site-foot{margin-top:56px;padding-top:22px;border-top:1px solid var(--line);font-size:12.5px;color:var(--dim);}
+.site-foot p{margin:4px 0;}
+.foot-dim{color:var(--dim2);}
+
+/* ---------- mobile ---------- */
+@media (max-width:860px){
+  .console{grid-template-columns:1fr;}
+  .theory-grid,.credit-grid{grid-template-columns:1fr;}
+  .preset-grid{grid-template-columns:repeat(2,1fr);}
+}
+@media (max-width:560px){
+  .wrap{padding:0 14px 60px;}
+  .hero{padding:28px 0 16px;}
+  #sim{height:56vh;}
+  .stage-tools{left:10px;right:10px;bottom:10px;justify-content:space-between;gap:6px;}
+  .tool{flex:1;text-align:center;padding:9px 6px;font-size:12px;}
+  .stage-hud{font-size:11px;gap:7px;padding:5px 9px;left:10px;top:10px;}
+  .preset-grid{grid-template-columns:1fr;}
+  .panel{padding:16px;}
+  .mini-rows{grid-template-columns:1fr;}
+}
+</style>
+
+<script is:inline>
+(function () {
+  'use strict';
+
+  // ====================== 常量与预设 ======================
+  var PRESETS = [
+    { id:'coral',   name:'珊瑚生长', f:0.0545, k:0.0620 },
+    { id:'maze',    name:'迷宫',     f:0.0290, k:0.0570 },
+    { id:'mitosis', name:'细胞分裂', f:0.0367, k:0.0649 },
+    { id:'worms',   name:'蠕虫',     f:0.0780, k:0.0610 },
+    { id:'holes',   name:'孔洞',     f:0.0390, k:0.0580 },
+    { id:'finger',  name:'指纹',     f:0.0380, k:0.0610 },
+    { id:'marble',  name:'大理石流纹', f:0.0260, k:0.0510 },
+    { id:'soliton', name:'孤子',     f:0.0220, k:0.0550 },
+    { id:'uskate',  name:'U-Skate',  f:0.0620, k:0.0609 }
+  ];
+
+  // 配色：4 个色标从「底面」到「花纹高光」
+  var PALETTES = [
+    { id:'coral', name:'珊瑚', stops:[[0.02,0.03,0.07],[0.16,0.06,0.16],[0.92,0.35,0.16],[1.0,0.93,0.72]] },
+    { id:'ice',   name:'冰',   stops:[[0.01,0.03,0.06],[0.03,0.18,0.30],[0.20,0.72,0.95],[0.92,0.99,1.0]] },
+    { id:'ink',   name:'墨',   stops:[[0.03,0.03,0.04],[0.14,0.14,0.16],[0.62,0.63,0.66],[1.0,1.0,1.0]] },
+    { id:'moss',  name:'苔',   stops:[[0.02,0.05,0.04],[0.05,0.20,0.13],[0.36,0.80,0.42],[0.93,1.0,0.80]] },
+    { id:'gold',  name:'金',   stops:[[0.05,0.03,0.02],[0.24,0.11,0.02],[0.86,0.60,0.11],[1.0,0.97,0.85]] }
+  ];
+
+  var DA = 1.0, DB = 0.5, DT = 1.0;
+
+  // ====================== WebGL 初始化 ======================
+  var canvas = document.getElementById('sim');
+  // preserveDrawingBuffer：保证「保存为图片」任何时候取到的都是当前画面，
+  // 也让截图工具能拿到真实内容（模拟只有 512² 网格，这点开销可以忽略）
+  var gl = canvas.getContext('webgl2', {
+    antialias:false, alpha:false, depth:false, stencil:false, preserveDrawingBuffer:true
+  });
+  if (!gl) { fallback('这台设备的浏览器不支持 WebGL2，看不到实时演化。建议换 Chrome / Safari 最新版。'); return; }
+
+  var extF = gl.getExtension('EXT_color_buffer_float');
+  var extHF = gl.getExtension('EXT_color_buffer_half_float');
+  if (!extF && !extHF) { fallback('这台设备不支持浮点纹理渲染，跑不了这个模拟。'); return; }
+  // 优先 32 位浮点，精度足够稳；不支持就退 16 位半精度
+  var INTERNAL = extF ? gl.RGBA32F : gl.RGBA16F;
+  var TYPE = extF ? gl.FLOAT : gl.HALF_FLOAT;
+
+  function fallback(msg) {
+    var s = document.getElementById('stage');
+    s.innerHTML = '<div style="padding:60px 24px;text-align:center;color:#8a93a8;font-size:14px;line-height:1.9">'
+      + msg + '<br><span style="color:#5f6779;font-size:12.5px">下面的参数说明、预设数值和原理部分照样能看。</span></div>';
+  }
+
+  var VERT = [
+    '#version 300 es',
+    'in vec2 aPos; out vec2 vUv;',
+    'void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }'
+  ].join('\n');
+
+  // --- 模拟着色器：一次迭代一步 Gray-Scott ---
+  var FRAG_SIM = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv; out vec4 o;',
+    'uniform sampler2D uState;',
+    'uniform vec2 uTexel;',
+    'uniform float uF, uK, uDa, uDb, uDt;',
+    'uniform vec2 uBrush; uniform float uBrushR, uBrushOn, uBrushErase;',
+    'uniform vec2 uAspect;',
+    'vec2 S(vec2 d){ return texture(uState, vUv + d * uTexel).rg; }',
+    'void main(){',
+    '  vec2 c = S(vec2(0.0));',
+    // 9 点拉普拉斯：直角邻居 0.2，对角 0.05，中心 -1
+    '  vec2 lap = (S(vec2(-1.,0.)) + S(vec2(1.,0.)) + S(vec2(0.,-1.)) + S(vec2(0.,1.))) * 0.2',
+    '           + (S(vec2(-1.,-1.)) + S(vec2(1.,-1.)) + S(vec2(-1.,1.)) + S(vec2(1.,1.))) * 0.05',
+    '           - c;',
+    '  float a = c.r, b = c.g;',
+    '  float r = a * b * b;',
+    '  float na = a + (uDa * lap.r - r + uF * (1.0 - a)) * uDt;',
+    '  float nb = b + (uDb * lap.g + r - (uK + uF) * b) * uDt;',
+    '  if (uBrushOn > 0.5) {',
+    '    vec2 d = (vUv - uBrush) * uAspect;',
+    '    float m = smoothstep(uBrushR, uBrushR * 0.35, length(d));',
+    '    if (uBrushErase > 0.5) { na = mix(na, 1.0, m); nb = mix(nb, 0.0, m); }',
+    '    else { nb = mix(nb, 1.0, m); na = mix(na, 0.15, m); }',
+    '  }',
+    '  o = vec4(clamp(na, 0.0, 1.0), clamp(nb, 0.0, 1.0), 0.0, 1.0);',
+    '}'
+  ].join('\n');
+
+  // --- 播种着色器：随机撒几十个圆斑 ---
+  var FRAG_SEED = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv; out vec4 o;',
+    'uniform vec2 uAspect; uniform float uSeed; uniform float uBlank;',
+    'float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }',
+    'void main(){',
+    '  float b = 0.0;',
+    '  if (uBlank < 0.5) {',
+    '    for (int i = 0; i < 26; i++) {',
+    '      float fi = float(i);',
+    '      vec2 p = vec2(h21(vec2(fi, uSeed)), h21(vec2(fi + 37.0, uSeed * 1.7 + 3.0)));',
+    '      float rr = 0.018 + 0.030 * h21(vec2(fi + 91.0, uSeed));',
+    '      vec2 d = (vUv - p) * uAspect;',
+    '      b = max(b, smoothstep(rr, rr * 0.4, length(d)));',
+    '    }',
+    // 一点点噪声，打破完美对称，让花纹自然分叉
+    '    b += (h21(vUv * 512.0 + uSeed) - 0.5) * 0.06;',
+    '  }',
+    '  o = vec4(1.0 - 0.85 * clamp(b, 0.0, 1.0), clamp(b, 0.0, 1.0), 0.0, 1.0);',
+    '}'
+  ].join('\n');
+
+  // --- 绘制着色器：把浓度 B 映射成颜色，并按梯度做浮雕光照 ---
+  var FRAG_DRAW = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 vUv; out vec4 o;',
+    'uniform sampler2D uState;',
+    'uniform vec2 uTexel;',
+    'uniform vec3 uC0, uC1, uC2, uC3;',
+    'vec3 ramp(float t){',
+    '  t = clamp(t, 0.0, 1.0);',
+    '  if (t < 0.333) return mix(uC0, uC1, t / 0.333);',
+    '  if (t < 0.666) return mix(uC1, uC2, (t - 0.333) / 0.333);',
+    '  return mix(uC2, uC3, (t - 0.666) / 0.334);',
+    '}',
+    // 手写双线性插值：RGBA32F 纹理做 LINEAR 采样要靠 OES_texture_float_linear 扩展，
+    // 一旦设备没有这个扩展，纹理会变成不完整、采样恒返回 0（整块画布死黑）。
+    // 所以这里一律用 NEAREST 取 4 个邻居自己插值，跟扩展彻底解耦。
+    'float bil(vec2 uv){',
+    '  vec2 p = uv / uTexel - 0.5;',
+    '  vec2 i = floor(p), f = fract(p);',
+    '  f = f * f * (3.0 - 2.0 * f);',
+    '  vec2 c0 = (i + 0.5) * uTexel;',
+    '  float s00 = texture(uState, c0).g;',
+    '  float s10 = texture(uState, c0 + vec2(uTexel.x, 0.0)).g;',
+    '  float s01 = texture(uState, c0 + vec2(0.0, uTexel.y)).g;',
+    '  float s11 = texture(uState, c0 + uTexel).g;',
+    '  return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);',
+    '}',
+    'void main(){',
+    '  float b  = bil(vUv);',
+    '  float bx = bil(vUv + vec2(uTexel.x, 0.0)) - bil(vUv - vec2(uTexel.x, 0.0));',
+    '  float by = bil(vUv + vec2(0.0, uTexel.y)) - bil(vUv - vec2(0.0, uTexel.y));',
+    '  float t = smoothstep(0.02, 0.34, b);',
+    '  vec3 col = ramp(t);',
+    // 浮雕：用浓度梯度当法线，一盏斜上方的灯
+    '  vec3 n = normalize(vec3(-bx * 26.0, -by * 26.0, 1.0));',
+    '  vec3 L = normalize(vec3(-0.45, 0.55, 0.72));',
+    '  float diff = max(dot(n, L), 0.0);',
+    '  float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 22.0);',
+    '  col *= 0.80 + 0.42 * diff;',
+    '  col += spec * 0.30 * t;',
+    '  o = vec4(pow(clamp(col, 0.0, 1.0), vec3(0.9)), 1.0);',
+    '}'
+  ].join('\n');
+
+  function compile(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s), src); return null;
+    }
+    return s;
+  }
+  function program(fs) {
+    var p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(p, 0, 'aPos');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(p)); return null; }
+    return p;
+  }
+
+  var pSim = program(FRAG_SIM), pSeed = program(FRAG_SEED), pDraw = program(FRAG_DRAW);
+  if (!pSim || !pSeed || !pDraw) { fallback('着色器编译失败，这台设备跑不了这个模拟。'); return; }
+
+  // 全屏三角形
+  var vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  var vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  // ====================== 双缓冲纹理 ======================
+  var GW = 0, GH = 0, tex = [null, null], fbo = [null, null], cur = 0;
+
+  function makeTarget(w, h) {
+    var t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, INTERNAL, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    // 环绕相接：花纹能无缝平铺
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    var f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return { t:t, f:f };
+  }
+
+  function allocGrid(w, h) {
+    for (var i = 0; i < 2; i++) {
+      if (tex[i]) { gl.deleteTexture(tex[i]); gl.deleteFramebuffer(fbo[i]); }
+      var r = makeTarget(w, h);
+      tex[i] = r.t; fbo[i] = r.f;
+    }
+    GW = w; GH = h; cur = 0;
+  }
+
+  // ====================== 状态 ======================
+  var state = {
+    f: 0.0545, k: 0.0620, speed: 16, brush: 0.04, pal: 0,
+    running: true, presetName: '珊瑚生长', presetId: 'coral'
+  };
+  var brush = { on:false, erase:false, x:0.5, y:0.5 };
+  var seedPending = 1;   // 1=随机播种 2=清空
+
+  // ====================== 尺寸 ======================
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (!cw || !ch) return;
+    var pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    // 模拟网格：长边固定 512（移动端 384），短边按画布比例，保证格子是正方形
+    var longSide = cw < 620 ? 384 : 512;
+    var w, h;
+    if (cw >= ch) { w = longSide; h = Math.max(96, Math.round(longSide * ch / cw)); }
+    else { h = longSide; w = Math.max(96, Math.round(longSide * cw / ch)); }
+    if (w !== GW || h !== GH) { allocGrid(w, h); seedPending = 1; }
+  }
+
+  // ====================== 各个 pass ======================
+  var uSim = {}, uSeed = {}, uDraw = {};
+  function locs(p, names, into) { for (var i = 0; i < names.length; i++) into[names[i]] = gl.getUniformLocation(p, names[i]); }
+  locs(pSim, ['uState','uTexel','uF','uK','uDa','uDb','uDt','uBrush','uBrushR','uBrushOn','uBrushErase','uAspect'], uSim);
+  locs(pSeed, ['uAspect','uSeed','uBlank'], uSeed);
+  locs(pDraw, ['uState','uTexel','uC0','uC1','uC2','uC3'], uDraw);
+
+  function aspect() { return GW >= GH ? [GW / GH, 1] : [1, GH / GW]; }
+
+  function doSeed(blank) {
+    gl.useProgram(pSeed);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[cur]);
+    gl.viewport(0, 0, GW, GH);
+    var a = aspect();
+    gl.uniform2f(uSeed.uAspect, a[0], a[1]);
+    gl.uniform1f(uSeed.uSeed, Math.random() * 100.0);
+    gl.uniform1f(uSeed.uBlank, blank ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  function step() {
+    gl.useProgram(pSim);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(uSim.uState, 0);
+    gl.uniform2f(uSim.uTexel, 1 / GW, 1 / GH);
+    gl.uniform1f(uSim.uF, state.f);
+    gl.uniform1f(uSim.uK, state.k);
+    gl.uniform1f(uSim.uDa, DA);
+    gl.uniform1f(uSim.uDb, DB);
+    gl.uniform1f(uSim.uDt, DT);
+    var a = aspect();
+    gl.uniform2f(uSim.uAspect, a[0], a[1]);
+    gl.uniform1f(uSim.uBrushR, state.brush);
+    gl.uniform2f(uSim.uBrush, brush.x, brush.y);
+    gl.uniform1f(uSim.uBrushOn, brush.on ? 1 : 0);
+    gl.uniform1f(uSim.uBrushErase, brush.erase ? 1 : 0);
+    gl.viewport(0, 0, GW, GH);
+    var n = state.speed;
+    for (var i = 0; i < n; i++) {
+      gl.bindTexture(gl.TEXTURE_2D, tex[cur]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[1 - cur]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      cur = 1 - cur;
+    }
+  }
+
+  function draw() {
+    var p = PALETTES[state.pal].stops;
+    gl.useProgram(pDraw);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex[cur]);
+    gl.uniform1i(uDraw.uState, 0);
+    gl.uniform2f(uDraw.uTexel, 1 / GW, 1 / GH);
+    gl.uniform3f(uDraw.uC0, p[0][0], p[0][1], p[0][2]);
+    gl.uniform3f(uDraw.uC1, p[1][0], p[1][1], p[1][2]);
+    gl.uniform3f(uDraw.uC2, p[2][0], p[2][1], p[2][2]);
+    gl.uniform3f(uDraw.uC3, p[3][0], p[3][1], p[3][2]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // ====================== 主循环 ======================
+  var fpsAcc = 0, fpsN = 0, fpsLast = performance.now();
+  var elFps = document.getElementById('hudFps');
+
+  function frame(now) {
+    resize();
+    if (seedPending) { doSeed(seedPending === 2); seedPending = 0; }
+    if (state.running) step();
+    draw();
+    var dt = now - fpsLast; fpsLast = now;
+    if (dt > 0 && dt < 500) { fpsAcc += 1000 / dt; fpsN++; }
+    if (fpsN >= 30) { elFps.textContent = Math.round(fpsAcc / fpsN) + ' fps'; fpsAcc = 0; fpsN = 0; }
+    requestAnimationFrame(frame);
+  }
+
+  // ====================== UI 绑定 ======================
+  var elFeed = document.getElementById('feed'), elKill = document.getElementById('kill');
+  var elFeedOut = document.getElementById('feedOut'), elKillOut = document.getElementById('killOut');
+  var elSpeed = document.getElementById('speed'), elSpeedOut = document.getElementById('speedOut');
+  var elBrush = document.getElementById('brush'), elBrushOut = document.getElementById('brushOut');
+  var elHudPreset = document.getElementById('hudPreset'), elHudParam = document.getElementById('hudParam');
+  var elHint = document.getElementById('hint');
+
+  function syncHud() {
+    elFeedOut.textContent = state.f.toFixed(4);
+    elKillOut.textContent = state.k.toFixed(4);
+    elHudParam.textContent = 'F ' + state.f.toFixed(4) + ' · k ' + state.k.toFixed(4);
+    elHudPreset.textContent = state.presetName;
+    drawMap();
+    var btns = document.querySelectorAll('.preset');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-pressed', btns[i].dataset.id === state.presetId ? 'true' : 'false');
+    }
+  }
+
+  function setParams(f, k, name, id, reseed) {
+    state.f = f; state.k = k;
+    state.presetName = name || '自定义';
+    state.presetId = id || '';
+    elFeed.value = String(f); elKill.value = String(k);
+    if (reseed) seedPending = 1;
+    syncHud();
+  }
+
+  elFeed.addEventListener('input', function () { setParams(parseFloat(elFeed.value), state.k, '自定义', '', false); });
+  elKill.addEventListener('input', function () { setParams(state.f, parseFloat(elKill.value), '自定义', '', false); });
+  elSpeed.addEventListener('input', function () { state.speed = parseInt(elSpeed.value, 10); elSpeedOut.textContent = state.speed + '×'; });
+  elBrush.addEventListener('input', function () { state.brush = parseFloat(elBrush.value); elBrushOut.textContent = state.brush.toFixed(3); });
+
+  var grid = document.getElementById('presetGrid');
+  grid.addEventListener('click', function (e) {
+    var b = e.target.closest('.preset'); if (!b) return;
+    setParams(parseFloat(b.dataset.f), parseFloat(b.dataset.k), b.dataset.name, b.dataset.id, true);
+  });
+
+  document.getElementById('btnPause').addEventListener('click', function () {
+    state.running = !state.running;
+    this.textContent = state.running ? '暂停' : '继续';
+  });
+  document.getElementById('btnReset').addEventListener('click', function () { seedPending = 1; });
+  document.getElementById('btnClear').addEventListener('click', function () { seedPending = 2; });
+  document.getElementById('btnSave').addEventListener('click', function () {
+    // 不开 preserveDrawingBuffer：同一 tick 内先重绘再取图，缓冲区还没被清掉
+    draw();
+    try {
+      var url = canvas.toDataURL('image/png');
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'reaction-diffusion-F' + state.f.toFixed(4) + '-k' + state.k.toFixed(4) + '.png';
+      a.click();
+    } catch (err) { alert('这台设备的浏览器拒绝导出画布，换 Chrome 试试。'); }
+  });
+
+  // 配色按钮
+  var palBox = document.getElementById('palettes');
+  PALETTES.forEach(function (p, i) {
+    var b = document.createElement('button');
+    b.className = 'pbtn'; b.title = p.name; b.type = 'button';
+    b.setAttribute('aria-label', '配色 ' + p.name);
+    b.setAttribute('aria-pressed', i === 0 ? 'true' : 'false');
+    function css(c) { return 'rgb(' + Math.round(c[0]*255) + ',' + Math.round(c[1]*255) + ',' + Math.round(c[2]*255) + ')'; }
+    b.style.background = 'linear-gradient(90deg,' + css(p.stops[0]) + ',' + css(p.stops[1]) + ',' + css(p.stops[2]) + ',' + css(p.stops[3]) + ')';
+    b.addEventListener('click', function () {
+      state.pal = i;
+      var all = palBox.querySelectorAll('.pbtn');
+      for (var j = 0; j < all.length; j++) all[j].setAttribute('aria-pressed', j === i ? 'true' : 'false');
+    });
+    palBox.appendChild(b);
+  });
+
+  // ====================== 画布涂抹 ======================
+  var hintHidden = false;
+  function hideHint() { if (!hintHidden) { hintHidden = true; elHint.style.opacity = '0'; setTimeout(function(){ elHint.hidden = true; }, 600); } }
+  function pos(e) {
+    var r = canvas.getBoundingClientRect();
+    var cx = (e.touches ? e.touches[0].clientX : e.clientX);
+    var cy = (e.touches ? e.touches[0].clientY : e.clientY);
+    brush.x = (cx - r.left) / r.width;
+    brush.y = 1 - (cy - r.top) / r.height;   // WebGL 的 y 轴朝上
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    // setPointerCapture 在某些合成事件 / 老浏览器上会抛 NotFoundError，
+    // 不能让它挡住后面的取值逻辑
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    brush.on = true; brush.erase = (e.shiftKey || e.button === 2); pos(e); hideHint();
+  });
+  canvas.addEventListener('pointermove', function (e) { if (brush.on) pos(e); });
+  window.addEventListener('pointerup', function () { brush.on = false; });
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // ====================== 参数地图 ======================
+  var map = document.getElementById('map');
+  var mctx = map.getContext('2d');
+  var K0 = 0.030, K1 = 0.075, F0 = 0.005, F1 = 0.100;
+
+  function mapXY(f, k) {
+    return [ (k - K0) / (K1 - K0) * map.width, (1 - (f - F0) / (F1 - F0)) * map.height ];
+  }
+  function drawMap() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = map.clientWidth, h = map.clientHeight;
+    if (!w || !h) return;
+    if (map.width !== Math.round(w*dpr)) { map.width = Math.round(w*dpr); map.height = Math.round(h*dpr); }
+    var W = map.width, H = map.height;
+    mctx.clearRect(0, 0, W, H);
+    mctx.fillStyle = '#0a0c13'; mctx.fillRect(0, 0, W, H);
+
+    // 分界曲线 k = √F/2 − F：均匀定态存在与否的边界（由 F ≥ 4(F+k)² 解出）。
+    // 但「能长出花纹」并不等于「曲线下方」——本站实测：曲线下方深处会糊成均匀一片，
+    // 曲线上方一小条里靠孤子结构照样活。九组预设全部落在 −0.004 ~ +0.006 这条缝里，
+    // 所以这里画的是实测活带，不是理论半平面。
+    var BAND_LO = -0.004, BAND_HI = 0.006;
+    function curveK(f) { return Math.sqrt(f) / 2 - f; }
+    function bandPath(off) {
+      var first = true;
+      for (var f = F0; f <= F1 + 1e-9; f += (F1 - F0) / 300) {
+        var p = mapXY(f, curveK(f) + off);
+        if (first) { mctx.moveTo(p[0], p[1]); first = false; } else { mctx.lineTo(p[0], p[1]); }
+      }
+    }
+    mctx.beginPath();
+    bandPath(BAND_HI);
+    for (var f2 = F1; f2 >= F0 - 1e-9; f2 -= (F1 - F0) / 300) {
+      var q2 = mapXY(f2, curveK(f2) + BAND_LO);
+      mctx.lineTo(q2[0], q2[1]);
+    }
+    mctx.closePath();
+    var g = mctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, 'rgba(77,214,255,.34)'); g.addColorStop(1, 'rgba(126,240,192,.24)');
+    mctx.fillStyle = g; mctx.fill();
+    // 分界曲线本身
+    mctx.beginPath(); bandPath(0);
+    mctx.strokeStyle = 'rgba(77,214,255,.85)'; mctx.lineWidth = 1.5 * dpr; mctx.stroke();
+    // 两侧区域标注
+    mctx.fillStyle = 'rgba(120,130,150,.75)';
+    mctx.font = (10.5 * dpr) + 'px -apple-system,"PingFang SC",sans-serif';
+    mctx.fillText('糊成均匀一片', 14 * dpr, H - 16 * dpr);
+    mctx.fillText('归于空白', W - 62 * dpr, 20 * dpr);
+
+    // 网格
+    mctx.strokeStyle = 'rgba(255,255,255,.05)'; mctx.lineWidth = 1;
+    for (var i = 1; i < 5; i++) {
+      mctx.beginPath(); mctx.moveTo(W*i/5, 0); mctx.lineTo(W*i/5, H); mctx.stroke();
+      mctx.beginPath(); mctx.moveTo(0, H*i/5); mctx.lineTo(W, H*i/5); mctx.stroke();
+    }
+
+    // 预设点
+    mctx.font = (10.5 * dpr) + 'px -apple-system,"PingFang SC",sans-serif';
+    // 九个点都挤在曲线拐弯处，标签直接平放会互相压住，按索引交错上下拉开
+    var OFF = [-7, 9, -18, 20, -7, 9, -18, 20, -7];
+    PRESETS.forEach(function (p, idx) {
+      var q = mapXY(p.f, p.k);
+      mctx.beginPath(); mctx.arc(q[0], q[1], 3.2*dpr, 0, 6.2832);
+      mctx.fillStyle = p.id === state.presetId ? '#ff7a45' : 'rgba(232,236,245,.72)';
+      mctx.fill();
+      var tw = mctx.measureText(p.name).width;
+      var tx = Math.min(Math.max(q[0] + 6*dpr, 2), W - tw - 2);
+      var ty = Math.min(Math.max(q[1] + OFF[idx % OFF.length] * dpr, 12*dpr), H - 6*dpr);
+      // 标签与圆点之间拉一根细引线，交错后仍能看出对应关系
+      mctx.strokeStyle = 'rgba(160,170,190,.30)'; mctx.lineWidth = 1;
+      mctx.beginPath(); mctx.moveTo(q[0], q[1]); mctx.lineTo(tx, ty - 3.5*dpr); mctx.stroke();
+      mctx.fillStyle = p.id === state.presetId ? '#ffd0bb' : 'rgba(178,187,205,.92)';
+      mctx.fillText(p.name, tx, ty);
+    });
+
+    // 当前参数十字
+    var c = mapXY(state.f, state.k);
+    mctx.strokeStyle = '#ff7a45'; mctx.lineWidth = 1.2*dpr;
+    mctx.beginPath(); mctx.moveTo(c[0]-9*dpr, c[1]); mctx.lineTo(c[0]+9*dpr, c[1]);
+    mctx.moveTo(c[0], c[1]-9*dpr); mctx.lineTo(c[0], c[1]+9*dpr); mctx.stroke();
+    mctx.beginPath(); mctx.arc(c[0], c[1], 5.5*dpr, 0, 6.2832);
+    mctx.strokeStyle = '#ff7a45'; mctx.lineWidth = 2*dpr; mctx.stroke();
+
+    // 轴标
+    mctx.fillStyle = 'rgba(120,130,150,.9)';
+    mctx.fillText('kill →', W - 44*dpr, H - 7*dpr);
+    mctx.save(); mctx.translate(11*dpr, 40*dpr); mctx.rotate(-Math.PI/2);
+    mctx.fillText('feed →', 0, 0); mctx.restore();
+  }
+
+  function mapPick(e) {
+    var r = map.getBoundingClientRect();
+    var cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+    var cy = (e.touches ? e.touches[0].clientY : e.clientY) - r.top;
+    var k = K0 + (cx / r.width) * (K1 - K0);
+    var f = F0 + (1 - cy / r.height) * (F1 - F0);
+    setParams(
+      Math.min(Math.max(f, 0.005), 0.100),
+      Math.min(Math.max(k, 0.030), 0.075),
+      '自定义', '', false
+    );
+  }
+  var mapDrag = false;
+  map.addEventListener('pointerdown', function (e) {
+    mapDrag = true;
+    try { map.setPointerCapture(e.pointerId); } catch (err) {}
+    mapPick(e);
+  });
+  map.addEventListener('pointermove', function (e) { if (mapDrag) mapPick(e); });
+  window.addEventListener('pointerup', function () { mapDrag = false; });
+  window.addEventListener('resize', function () { drawMap(); });
+
+  // ====================== 启动 ======================
+  resize();
+  syncHud();
+  elSpeedOut.textContent = state.speed + '×';
+  elBrushOut.textContent = state.brush.toFixed(3);
+  // 开场先跑几百步，让用户在第一秒就看到已经长开的花纹，而不是一片空白
+  requestAnimationFrame(function () {
+    resize();
+    doSeed(false); seedPending = 0;
+    for (var i = 0; i < 32; i++) step();  // 每次 step 内部已跑 speed 步，合计约 500 步
+    requestAnimationFrame(frame);
+  });
+
+  // 键盘：空格暂停
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' && e.target === document.body) {
+      e.preventDefault(); document.getElementById('btnPause').click();
+    }
+  });
+})();
+</script>
+
+</body>
+</html>
